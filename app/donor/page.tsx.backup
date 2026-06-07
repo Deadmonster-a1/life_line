@@ -1,0 +1,548 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useAuth } from "@/hooks/use-auth"
+import { useWebSocket } from "@/hooks/use-websocket"
+import { useGeolocation } from "@/hooks/use-geolocation"
+import { useBloodRequests } from "@/hooks/use-blood-requests"
+import { useDonations } from "@/hooks/use-donations"
+import { useUserProfile } from "@/hooks/use-user-profile"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { NotificationCenter } from "@/components/notification-center"
+import { EmergencyAlert } from "@/components/emergency-alert"
+import { LiveStatus } from "@/components/live-status"
+import { Switch } from "@/components/ui/switch"
+import {
+  Heart,
+  MapPin,
+  Bell,
+  User,
+  LogOut,
+  Clock,
+  Phone,
+  Navigation,
+  AlertTriangle,
+  CheckCircle,
+  Calendar,
+  Award,
+} from "lucide-react"
+
+
+export default function DonorDashboard() {
+  const { user, isLoading, isAuthenticated, signOut } = useAuth()
+  const router = useRouter()
+  const [selectedRequest, setSelectedRequest] = useState<string | null>(null)
+  const [respondingTo, setRespondingTo] = useState<string | null>(null)
+
+  // Real-time Firestore hooks
+  const { requests, loading: requestsLoading, respondToRequest } = useBloodRequests({ status: "active" })
+  const { donations, loading: donationsLoading } = useDonations()
+  const { profile, toggleAvailability } = useUserProfile()
+
+  const { isConnected, sendLocationUpdate, toggleDonorAvailability } = useWebSocket()
+  const {
+    latitude,
+    longitude,
+    getCurrentPosition,
+    watchPosition,
+    loading: locationLoading,
+    error: locationError,
+  } = useGeolocation()
+  const [isLocationSharing, setIsLocationSharing] = useState(false)
+  const [watchId, setWatchId] = useState<number | null>(null)
+
+  const handleLocationToggle = async (enabled: boolean) => {
+    setIsLocationSharing(enabled)
+    toggleDonorAvailability(enabled)
+
+    // Update Firestore availability
+    try {
+      await toggleAvailability()
+    } catch (error) {
+      console.error("Error toggling availability:", error)
+    }
+
+    if (enabled) {
+      // Start watching position
+      const id = watchPosition()
+      if (id) setWatchId(id)
+    } else {
+      // Stop watching position
+      if (watchId) {
+        navigator.geolocation.clearWatch(watchId)
+        setWatchId(null)
+      }
+    }
+  }
+
+  const handleRespondToRequest = async (requestId: string) => {
+    try {
+      setRespondingTo(requestId)
+      await respondToRequest(requestId)
+      alert("Successfully responded to request!")
+    } catch (error: any) {
+      alert(error.message || "Failed to respond to request")
+    } finally {
+      setRespondingTo(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) {
+      router.push("/auth/signin")
+    }
+    if (!isLoading && user && user.role !== "donor") {
+      router.push("/dashboard")
+    }
+  }, [isLoading, isAuthenticated, user, router])
+
+  useEffect(() => {
+    if (isLocationSharing && latitude && longitude) {
+      sendLocationUpdate({ lat: latitude, lng: longitude })
+    }
+  }, [latitude, longitude, isLocationSharing, sendLocationUpdate])
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <Heart className="h-8 w-8 text-primary animate-pulse mx-auto mb-4" />
+          <p>Loading...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!user || user.role !== "donor") {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="text-center">
+          <Heart className="h-8 w-8 text-primary animate-pulse mx-auto mb-4" />
+          <p>Redirecting...</p>
+        </div>
+      </div>
+    )
+  }
+
+  const handleSignOut = async () => {
+    await signOut()
+    router.push("/")
+  }
+
+  const getUrgencyColor = (urgency: string) => {
+    switch (urgency) {
+      case "critical":
+        return "bg-red-100 text-red-800 border-red-200"
+      case "urgent":
+        return "bg-orange-100 text-orange-800 border-orange-200"
+      case "moderate":
+        return "bg-yellow-100 text-yellow-800 border-yellow-200"
+      default:
+        return "bg-gray-100 text-gray-800 border-gray-200"
+    }
+  }
+
+  const getUrgencyIcon = (urgency: string) => {
+    switch (urgency) {
+      case "critical":
+        return <AlertTriangle className="h-4 w-4" />
+      case "urgent":
+        return <Clock className="h-4 w-4" />
+      default:
+        return <Bell className="h-4 w-4" />
+    }
+  }
+
+  // Filter requests by donor's blood type compatibility
+  const compatibleRequests = requests.filter((request: any) => {
+    if (!user.bloodType) return false
+    // O+ can donate to O+, A+, B+, AB+
+    // This is simplified - real app would have complete compatibility logic
+    if (user.bloodType === "O+") {
+      return ["O+", "A+", "B+", "AB+"].includes(request.bloodType)
+    }
+    return request.bloodType === user.bloodType
+  })
+
+  return (
+    <div className="min-h-screen bg-background">
+      {/* Header */}
+      <header className="border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 sticky top-0 z-50">
+        <div className="container mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Heart className="h-8 w-8 text-primary fill-current" />
+            <span className="text-xl font-bold text-foreground">LifeLink</span>
+            <Badge variant="secondary" className="ml-2">
+              Donor
+            </Badge>
+            <Badge variant={isConnected ? "default" : "secondary"} className="ml-2">
+              <div className={`w-2 h-2 rounded-full mr-1 ${isConnected ? "bg-green-500" : "bg-gray-400"}`} />
+              {isConnected ? "Connected" : "Connecting..."}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-4">
+            <NotificationCenter />
+            <div className="flex items-center gap-2">
+              <User className="h-4 w-4" />
+              <span className="text-sm font-medium">{user.name}</span>
+              <Badge className="bg-green-100 text-green-800">{user.bloodType || "Unknown"}</Badge>
+            </div>
+            <Button variant="outline" size="sm" onClick={handleSignOut}>
+              <LogOut className="h-4 w-4 mr-2" />
+              Sign Out
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <main className="container mx-auto px-4 py-8">
+        <div className="space-y-6">
+          {/* Welcome Section */}
+          <div className="space-y-2">
+            <h1 className="text-3xl font-bold">Donor Dashboard</h1>
+            <p className="text-muted-foreground">
+              Ready to save lives? {compatibleRequests.length} people near you need your help.
+            </p>
+          </div>
+
+          <Card className="border-green-200 bg-green-50">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Navigation className="h-5 w-5 text-green-600" />
+                Live Location Sharing
+              </CardTitle>
+              <CardDescription>
+                Share your live location to help recipients find you faster during emergencies
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div className="space-y-1">
+                  <p className="font-medium">
+                    {isLocationSharing ? "You are visible to nearby requests" : "Location sharing is off"}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {locationError ? (
+                      <span className="text-red-600">Location access denied</span>
+                    ) : latitude && longitude ? (
+                      `Current location: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`
+                    ) : (
+                      "Location not available"
+                    )}
+                  </p>
+                </div>
+                <div className="flex items-center gap-4">
+                  <Button variant="outline" size="sm" onClick={getCurrentPosition} disabled={locationLoading}>
+                    <Navigation className="h-4 w-4 mr-2" />
+                    {locationLoading ? "Getting Location..." : "Get Location"}
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      checked={isLocationSharing}
+                      onCheckedChange={handleLocationToggle}
+                      disabled={!latitude || !longitude}
+                    />
+                    <span className="text-sm font-medium">{isLocationSharing ? "Sharing" : "Share Location"}</span>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Verification Status */}
+          {!user.verified && (
+            <Alert className="border-amber-200 bg-amber-50">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription className="text-amber-700">
+                <strong>Verification Required:</strong> Complete your medical verification to start donating. This
+                ensures safety for both you and recipients.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* Live Status Indicators */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <LiveStatus type="donor_count" />
+            <LiveStatus type="active_requests" />
+            <LiveStatus type="response_time" />
+            <LiveStatus type="coverage_area" />
+          </div>
+
+          {/* Quick Stats */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Available Requests</CardTitle>
+                <Bell className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold text-primary">{compatibleRequests.length}</div>
+                <p className="text-xs text-muted-foreground">Compatible with your blood type</p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Lives Saved</CardTitle>
+                <Award className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold text-primary">{donations.length}</div>
+                <p className="text-xs text-muted-foreground">Total donations completed</p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Last Donation</CardTitle>
+                <Calendar className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">15 days</div>
+                <p className="text-xs text-muted-foreground">Eligible to donate again</p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Status</CardTitle>
+                <CheckCircle className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className={`text-2xl font-bold ${isLocationSharing ? "text-green-600" : "text-gray-600"}`}>
+                  {isLocationSharing ? "Live" : "Available"}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {isLocationSharing ? "Sharing location" : "Ready to donate"}
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Main Content Tabs */}
+          <Tabs defaultValue="requests" className="space-y-6">
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="requests">Blood Requests</TabsTrigger>
+              <TabsTrigger value="history">Donation History</TabsTrigger>
+              <TabsTrigger value="profile">Profile</TabsTrigger>
+            </TabsList>
+
+            {/* Blood Requests Tab */}
+            <TabsContent value="requests" className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-semibold">Nearby Blood Requests</h2>
+                <Button size="sm">
+                  <Navigation className="h-4 w-4 mr-2" />
+                  Update Location
+                </Button>
+              </div>
+
+              {compatibleRequests.length === 0 ? (
+                <Card>
+                  <CardContent className="flex flex-col items-center justify-center py-12">
+                    <Heart className="h-12 w-12 text-muted-foreground mb-4" />
+                    <h3 className="text-lg font-medium mb-2">No Compatible Requests</h3>
+                    <p className="text-muted-foreground text-center max-w-md">
+                      There are currently no blood requests that match your blood type in your area. We'll notify you
+                      when someone needs your help.
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="grid gap-4">
+                  <div className="grid gap-4">
+                    {requestsLoading ? (
+                      <Card>
+                        <CardContent className="p-6 text-center text-muted-foreground">
+                          Loading blood requests...
+                        </CardContent>
+                      </Card>
+                    ) : compatibleRequests.length === 0 ? (
+                      <Card>
+                        <CardContent className="p-6 text-center text-muted-foreground">
+                          No blood requests available at the moment.
+                        </CardContent>
+                      </Card>
+                    ) : (
+                      compatibleRequests.map((request: any) => (
+                        <Card key={request.id} className="hover:shadow-md transition-shadow">
+                          <CardHeader>
+                            <div className="flex items-start justify-between">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <CardTitle className="text-lg">{request.recipientName}</CardTitle>
+                                  <Badge className={getUrgencyColor(request.urgency)}>
+                                    {getUrgencyIcon(request.urgency)}
+                                    {request.urgency.charAt(0).toUpperCase() + request.urgency.slice(1)}
+                                  </Badge>
+                                </div>
+                                <CardDescription className="flex items-center gap-4">
+                                  <span className="flex items-center gap-1">
+                                    <Heart className="h-4 w-4" />
+                                    {request.bloodType} • {request.unitsNeeded} units needed
+                                  </span>
+                                  <span className="flex items-center gap-1">
+                                    <MapPin className="h-4 w-4" />
+                                    {request.distance || "Nearby"}
+                                  </span>
+                                  <span className="flex items-center gap-1">
+                                    <Clock className="h-4 w-4" />
+                                    {request.timePosted || "Just now"}
+                                  </span>
+                                </CardDescription>
+                              </div>
+                            </div>
+                          </CardHeader>
+                          <CardContent>
+                            <div className="flex items-center justify-between">
+                              <div className="space-y-1">
+                                <p className="text-sm font-medium">{request.location}</p>
+                                <p className="text-sm text-muted-foreground">Contact: {request.contactPhone || "N/A"}</p>
+                              </div>
+                              <div className="flex gap-2">
+                                <Button variant="outline" size="sm">
+                                  <MapPin className="h-4 w-4 mr-2" />
+                                  Directions
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleRespondToRequest(request.id)}
+                                  disabled={respondingTo === request.id}
+                                >
+                                  <Phone className="h-4 w-4 mr-2" />
+                                  {respondingTo === request.id ? "Responding..." : "Respond"}
+                                </Button>
+                                {request.urgency === "critical" && (
+                                  <EmergencyAlert
+                                    requestId={request.id}
+                                    bloodType={request.bloodType}
+                                    location={request.location}
+                                    urgency={request.urgency}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))
+                    )}
+                  </div>
+                </TabsContent>
+
+            {/* Donation History Tab */}
+              <TabsContent value="history" className="space-y-4">
+                <h2 className="text-xl font-semibold">Your Donation History</h2>
+
+                <div className="grid gap-4">
+                  {donationsLoading ? (
+                    <Card>
+                      <CardContent className="p-6 text-center text-muted-foreground">
+                        Loading donation history...
+                      </CardContent>
+                    </Card>
+                  ) : donations.length === 0 ? (
+                    <Card>
+                      <CardContent className="p-6 text-center text-muted-foreground">
+                        No donation history yet. Respond to blood requests to start saving lives!
+                      </CardContent>
+                    </Card>
+                  ) : (
+                    donations.map((donation: any) => (
+                      <Card key={donation.id}>
+                        <CardContent className="flex items-center justify-between p-6">
+                          <div className="flex items-center gap-4">
+                            <Avatar>
+                              <AvatarFallback>
+                                <Heart className="h-4 w-4" />
+                              </AvatarFallback>
+                            </Avatar>
+                            <div>
+                              <p className="font-medium">{donation.recipient}</p>
+                              <p className="text-sm text-muted-foreground">{donation.location}</p>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <p className="font-medium">
+                              {donation.units} unit{donation.units > 1 ? "s" : ""}
+                            </p>
+                            <p className="text-sm text-muted-foreground">{donation.date}</p>
+                          </div>
+                          <Badge variant="secondary" className="bg-green-100 text-green-800">
+                            <CheckCircle className="h-3 w-3 mr-1" />
+                            Completed
+                          </Badge>
+                        </CardContent>
+                      </Card>
+                    )))
+                )}
+                </div>
+              </TabsContent>
+
+              {/* Profile Tab */}
+              <TabsContent value="profile" className="space-y-4">
+                <h2 className="text-xl font-semibold">Donor Profile</h2>
+
+                <div className="grid md:grid-cols-2 gap-6">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Personal Information</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <label className="text-sm font-medium">Full Name</label>
+                        <p className="text-sm text-muted-foreground">{user.name}</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium">Email</label>
+                        <p className="text-sm text-muted-foreground">{user.email}</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium">Blood Type</label>
+                        <p className="text-sm text-muted-foreground">{user.bloodType || "Not specified"}</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium">Phone</label>
+                        <p className="text-sm text-muted-foreground">{user.phone || "Not specified"}</p>
+                      </div>
+                      <Button variant="outline" className="w-full bg-transparent">
+                        Edit Profile
+                      </Button>
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Donation Preferences</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <label className="text-sm font-medium">Notification Radius</label>
+                        <p className="text-sm text-muted-foreground">10 km</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium">Emergency Alerts</label>
+                        <p className="text-sm text-muted-foreground">Enabled</p>
+                      </div>
+                      <div>
+                        <label className="text-sm font-medium">Availability</label>
+                        <p className="text-sm text-muted-foreground">Available weekdays 9 AM - 6 PM</p>
+                      </div>
+                      <Button variant="outline" className="w-full bg-transparent">
+                        Update Preferences
+                      </Button>
+                    </CardContent>
+                  </Card>
+                </div>
+              </TabsContent>
+          </Tabs>
+        </div>
+      </main>
+    </div>
+  )
+}

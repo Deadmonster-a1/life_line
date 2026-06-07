@@ -1,0 +1,60 @@
+type User @table {
+  displayName: String!
+  email: String!
+  userType: String!
+  createdAt: Timestamp!
+  phoneNumber: String
+  address: String
+  photoUrl: String
+}
+
+type DonorProfile @table {
+  user: User!
+  bloodType: String!
+  lastDonationDate: Date!
+  canDonateUntil: Date!
+  medicalHistoryNotes: String
+  isAvailableForEmergency: Boolean
+}
+
+type DonationCenter @table {
+  name: String!
+  address: String!
+  latitude: Float!
+  longitude: Float!
+  openingHours: String!
+  contactNumber: String
+  website: String
+}
+
+type BloodDrive @table {
+  name: String!
+  location: String!
+  latitude: Float!
+  longitude: Float!
+  startDate: Timestamp!
+  endDate: Timestamp!
+  description: String
+  contactPerson: String
+}
+
+type Donation @table {
+  donorProfile: DonorProfile!
+  donationCenter: DonationCenter
+  bloodDrive: BloodDrive
+  donationDate: Date!
+  donationType: String!
+  quantity: Int!
+  notes: String
+}
+
+type BloodRequest @table {
+  requester: User!
+  requestedBloodType: String!
+  quantityNeeded: Int!
+  requestDate: Timestamp!
+  urgencyLevel: String!
+  patientName: String
+  hospitalName: String
+  contactNumberForRequest: String
+}
